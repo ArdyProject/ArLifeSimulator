@@ -1,0 +1,8 @@
+[config]
+name="ArLifeBluetooth"
+binary_type="local"
+binary="ArLifeBluetooth.aar"
+
+[dependencies]
+remote=[]
+custom_maven_repos=[]

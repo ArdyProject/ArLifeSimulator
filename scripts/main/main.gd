@@ -14,10 +14,15 @@ var _in_gameplay: bool = false
 var _lobby_orbit_angle: float = 0.4
 
 var _player_name: String = "Player"
+var _skin_id: String = "cobalt"
 var _npc_count: int = 10
 var _initial_monsters: int = 1
 var _audio_muted: bool = false
 var _audio_volume: float = 0.75
+
+var _mabar: BluetoothMabar = null
+var _remote_avatar: RemotePlayerAvatar = null
+var _net_pose_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -26,6 +31,11 @@ func _ready() -> void:
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	hud.bind_player(player)
 
+	_mabar = BluetoothMabar.new()
+	add_child(_mabar)
+	_remote_avatar = RemotePlayerAvatar.new()
+	add_child(_remote_avatar)
+
 	var cfg := _load_settings()
 	var sens := float(cfg.get("sensitivity", 1.0))
 	var show_fps := bool(cfg.get("show_fps", false))
@@ -33,12 +43,15 @@ func _ready() -> void:
 	_audio_muted = bool(cfg.get("audio_muted", false))
 	_audio_volume = float(cfg.get("audio_volume", 0.75))
 	_player_name = str(cfg.get("player_name", "Player"))
+	_skin_id = str(cfg.get("skin_id", "cobalt"))
 	_npc_count = int(cfg.get("npc_count", 10))
 	_initial_monsters = int(cfg.get("initial_monsters", 1))
 
 	player.set_sensitivity_multiplier(sens)
 	player.set_invert_y(invert_y)
 	player.set_gameplay_active(false)
+	var skin_pal := ArLifeTheme.get_skin_palette(_skin_id)
+	player.set_skin_color(skin_pal["jacket"])
 	sound_manager.set_audio_prefs(_audio_muted, _audio_volume)
 	sound_manager.set_horror_music_active(false)
 
@@ -49,10 +62,12 @@ func _ready() -> void:
 		_audio_muted,
 		_audio_volume,
 		_player_name,
+		_skin_id,
 		_npc_count,
 		_initial_monsters
 	)
 	city.set_room_config(_npc_count, _initial_monsters)
+	_mabar.set_local_profile(_player_name, _skin_id, _npc_count, _initial_monsters)
 
 	hud.sensitivity_changed.connect(_on_sensitivity_changed)
 	hud.fps_toggled.connect(_on_fps_toggled)
@@ -61,9 +76,29 @@ func _ready() -> void:
 	hud.settings_opened.connect(_on_settings_opened)
 	hud.loading_finished.connect(_on_loading_finished)
 	hud.room_config_changed.connect(_on_room_config_changed)
+	hud.skin_changed.connect(_on_skin_changed)
+	hud.player_name_edited.connect(_on_player_name_edited)
 	hud.start_game_requested.connect(_on_start_game_requested)
 	hud.respawn_requested.connect(_on_respawn_requested)
 	hud.back_to_lobby_requested.connect(_on_back_to_lobby_requested)
+
+	hud.bluetooth_scan_requested.connect(func() -> void: _mabar.scan_nearby())
+	hud.room_create_requested.connect(func() -> void: _mabar.create_host_room(_npc_count, _initial_monsters))
+	hud.room_join_ip_requested.connect(func(ip: String, code: String) -> void: _mabar.join_room_by_ip(ip, code))
+	hud.room_ready_toggled.connect(func() -> void: _mabar.toggle_ready())
+	hud.room_start_mabar_requested.connect(func() -> void: _mabar.request_start_match())
+	hud.room_leave_requested.connect(func() -> void: _mabar.leave_room())
+
+	_mabar.session_updated.connect(func(state: Dictionary) -> void: hud.update_mabar_state(state))
+	_mabar.start_match_received.connect(func(p_npc: int, p_mon: int) -> void:
+		_npc_count = p_npc
+		_initial_monsters = p_mon
+		_begin_run()
+	)
+	_mabar.remote_pose_received.connect(func(pose: Dictionary) -> void:
+		if _in_gameplay and _remote_avatar != null:
+			_remote_avatar.sync_pose(pose)
+	)
 
 	player.player_flung.connect(_on_player_flung)
 	player.footstep_stepped.connect(_on_player_footstep)
@@ -76,6 +111,7 @@ func _ready() -> void:
 
 	lobby_camera.current = true
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	hud.update_mabar_state(_mabar.get_state_dict())
 
 
 func _process(delta: float) -> void:
@@ -83,11 +119,37 @@ func _process(delta: float) -> void:
 		_lobby_orbit_angle += delta * 0.14
 		lobby_camera.position = Vector3(cos(_lobby_orbit_angle) * 32.0, 14.5, sin(_lobby_orbit_angle) * 32.0)
 		lobby_camera.look_at(Vector3(0.0, 2.2, 0.0), Vector3.UP)
+	else:
+		_net_pose_accum += delta
+		if _net_pose_accum >= 0.05 and _mabar != null:
+			_net_pose_accum = 0.0
+			_mabar.broadcast_pose(
+				player.global_position,
+				player.get_yaw(),
+				player.get_horiz_speed(),
+				player.is_flung_state()
+			)
 
 
 func _on_loading_finished() -> void:
 	_in_gameplay = false
 	hud.show_lobby()
+
+
+func _on_skin_changed(skin_id: String) -> void:
+	_skin_id = skin_id
+	_save_setting("skin_id", skin_id)
+	var pal := ArLifeTheme.get_skin_palette(skin_id)
+	player.set_skin_color(pal["jacket"])
+	if _mabar != null:
+		_mabar.set_local_profile(_player_name, _skin_id, _npc_count, _initial_monsters)
+
+
+func _on_player_name_edited(p_name: String) -> void:
+	_player_name = p_name.strip_edges() if not p_name.strip_edges().is_empty() else "Player"
+	_save_setting("player_name", _player_name)
+	if _mabar != null:
+		_mabar.set_local_profile(_player_name, _skin_id, _npc_count, _initial_monsters)
 
 
 func _on_room_config_changed(npc_count: int, initial_monsters: int) -> void:
@@ -96,6 +158,8 @@ func _on_room_config_changed(npc_count: int, initial_monsters: int) -> void:
 	_save_setting("npc_count", npc_count)
 	_save_setting("initial_monsters", initial_monsters)
 	city.set_room_config(npc_count, initial_monsters)
+	if _mabar != null:
+		_mabar.set_local_profile(_player_name, _skin_id, _npc_count, _initial_monsters)
 
 
 func _on_start_game_requested(player_name: String, npc_count: int, initial_monsters: int) -> void:
@@ -110,6 +174,8 @@ func _on_start_game_requested(player_name: String, npc_count: int, initial_monst
 
 func _begin_run() -> void:
 	_in_gameplay = true
+	if _remote_avatar != null:
+		_remote_avatar.visible = false
 	player.reset_for_new_run()
 	player.set_gameplay_active(true)
 	player.camera.current = true
@@ -124,6 +190,8 @@ func _begin_run() -> void:
 
 func _on_back_to_lobby_requested() -> void:
 	_in_gameplay = false
+	if _remote_avatar != null:
+		_remote_avatar.visible = false
 	player.set_gameplay_active(false)
 	player.reset_for_new_run()
 	city.set_gameplay_running(false)
@@ -242,6 +310,7 @@ func _load_settings() -> Dictionary:
 			"audio_muted": false,
 			"audio_volume": 0.75,
 			"player_name": "Player",
+			"skin_id": "cobalt",
 			"npc_count": 10,
 			"initial_monsters": 1,
 		}
@@ -252,6 +321,7 @@ func _load_settings() -> Dictionary:
 		"audio_muted": config.get_value("audio", "muted", false),
 		"audio_volume": config.get_value("audio", "volume", 0.75),
 		"player_name": config.get_value("room", "player_name", "Player"),
+		"skin_id": config.get_value("room", "skin_id", "cobalt"),
 		"npc_count": config.get_value("room", "npc_count", 10),
 		"initial_monsters": config.get_value("room", "initial_monsters", 1),
 	}
@@ -265,7 +335,7 @@ func _save_setting(key: String, value: Variant) -> void:
 		section = "developer"
 	elif key == "audio_muted" or key == "audio_volume":
 		section = "audio"
-	elif key == "player_name" or key == "npc_count" or key == "initial_monsters":
+	elif key == "player_name" or key == "skin_id" or key == "npc_count" or key == "initial_monsters":
 		section = "room"
 	config.set_value(section, key, value)
 	config.save(SETTINGS_PATH)

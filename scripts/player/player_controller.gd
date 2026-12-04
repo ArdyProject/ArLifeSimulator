@@ -104,6 +104,27 @@ func is_active_target() -> bool:
 	return _gameplay_active and not _is_flung
 
 
+func set_skin_color(jacket_col: Color) -> void:
+	var left_sleeve := left_arm_pivot.get_node_or_null("Sleeve") as MeshInstance3D
+	if left_sleeve != null and left_sleeve.material_override is StandardMaterial3D:
+		(left_sleeve.material_override as StandardMaterial3D).albedo_color = jacket_col
+	var right_sleeve := right_arm_pivot.get_node_or_null("Sleeve") as MeshInstance3D
+	if right_sleeve != null and right_sleeve.material_override is StandardMaterial3D:
+		(right_sleeve.material_override as StandardMaterial3D).albedo_color = jacket_col
+
+
+func get_yaw() -> float:
+	return _current_yaw
+
+
+func get_horiz_speed() -> float:
+	return Vector2(velocity.x, velocity.z).length()
+
+
+func is_flung_state() -> bool:
+	return _is_flung
+
+
 func trigger_landing_shake() -> void:
 	_earthquake_timer = 0.95
 

@@ -1,0 +1,20 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/npc_pedestrian.gd" id="1_npc"]
+[ext_resource type="PackedScene" path="res://assets/models/npc_citizen.glb" id="2_model"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_npc"]
+radius = 0.34
+height = 1.75
+
+[node name="NPCPedestrian" type="CharacterBody3D"]
+collision_layer = 4
+collision_mask = 3
+safe_margin = 0.04
+script = ExtResource("1_npc")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.875, 0)
+shape = SubResource("CapsuleShape3D_npc")
+
+[node name="Model" parent="." instance=ExtResource("2_model")]

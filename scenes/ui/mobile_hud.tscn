@@ -1,0 +1,305 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/mobile_hud.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/input/virtual_joystick.gd" id="2_joystick"]
+[ext_resource type="Script" path="res://scripts/input/touch_look_area.gd" id="3_look"]
+[ext_resource type="Script" path="res://scripts/input/touch_action_button.gd" id="4_btn"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_danger"]
+bg_color = Color(0.55, 0.08, 0.08, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.98, 0.45, 0.45, 0.95)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_countdown"]
+bg_color = Color(0.08, 0.1, 0.14, 0.65)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 0.2)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="MobileHUD" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_hud")
+
+[node name="ControlsRoot" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TouchLookArea" type="Control" parent="ControlsRoot"]
+layout_mode = 1
+anchor_left = 0.42
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_look")
+
+[node name="VirtualJoystick" type="Control" parent="ControlsRoot"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 36.0
+offset_top = -196.0
+offset_right = 196.0
+offset_bottom = -36.0
+grow_vertical = 0
+script = ExtResource("2_joystick")
+
+[node name="ActionButtons" type="Control" parent="ControlsRoot"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -248.0
+offset_top = -180.0
+offset_right = -24.0
+offset_bottom = -24.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="SprintButton" type="Control" parent="ControlsRoot/ActionButtons"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 12.0
+offset_top = 54.0
+offset_right = 100.0
+offset_bottom = 134.0
+script = ExtResource("4_btn")
+label_text = "SPRINT"
+corner_radius = 40.0
+
+[node name="JumpButton" type="Control" parent="ControlsRoot/ActionButtons"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 116.0
+offset_top = 20.0
+offset_right = 208.0
+offset_bottom = 112.0
+script = ExtResource("4_btn")
+label_text = "JUMP"
+corner_radius = 46.0
+
+[node name="TopBar" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 78.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="FPSLabel" type="Label" parent="TopBar"]
+visible = false
+layout_mode = 1
+offset_left = 20.0
+offset_top = 16.0
+offset_right = 110.0
+offset_bottom = 44.0
+theme_override_colors/font_color = Color(0.95, 0.97, 0.99, 0.9)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.65)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 15
+text = "30 FPS"
+
+[node name="CountdownBanner" type="PanelContainer" parent="TopBar"]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -130.0
+offset_top = 14.0
+offset_right = 130.0
+offset_bottom = 48.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_countdown")
+
+[node name="Label" type="Label" parent="TopBar/CountdownBanner"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.97, 0.99, 0.95)
+theme_override_font_sizes/font_size = 14
+text = "Monster arrives in 15s"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="DangerBanner" type="PanelContainer" parent="TopBar"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -210.0
+offset_top = 14.0
+offset_right = 210.0
+offset_bottom = 60.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_danger")
+
+[node name="Label" type="Label" parent="TopBar/DangerBanner"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.95, 0.95, 1)
+theme_override_font_sizes/font_size = 16
+text = "DANGER! MONSTER TELAH MENDARAT!"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="SettingsButton" type="Control" parent="TopBar"]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -124.0
+offset_top = 16.0
+offset_right = -20.0
+offset_bottom = 54.0
+grow_horizontal = 0
+script = ExtResource("4_btn")
+label_text = "SETTINGS"
+corner_radius = 10.0
+
+[node name="Crosshair" type="CenterContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Dot" type="ColorRect" parent="Crosshair"]
+custom_minimum_size = Vector2(4, 4)
+layout_mode = 2
+mouse_filter = 2
+color = Color(1, 1, 1, 0.78)
+
+[node name="SettingsOverlay" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -150.0
+offset_right = 200.0
+offset_bottom = 150.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="SettingsOverlay"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="SettingsOverlay/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="SettingsOverlay/Margin/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "ArLife Settings"
+horizontal_alignment = 1
+
+[node name="SensitivityRow" type="HBoxContainer" parent="SettingsOverlay/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SensitivityLabel" type="Label" parent="SettingsOverlay/Margin/VBox/SensitivityRow"]
+layout_mode = 2
+text = "Camera Sensitivity"
+
+[node name="SensitivitySlider" type="HSlider" parent="SettingsOverlay/Margin/VBox/SensitivityRow"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.25
+max_value = 2.5
+step = 0.05
+value = 1.0
+
+[node name="SensitivityValue" type="Label" parent="SettingsOverlay/Margin/VBox/SensitivityRow"]
+custom_minimum_size = Vector2(46, 0)
+layout_mode = 2
+text = "1.00x"
+horizontal_alignment = 2
+
+[node name="FPSToggle" type="CheckButton" parent="SettingsOverlay/Margin/VBox"]
+layout_mode = 2
+text = "Show FPS Counter (Developer)"
+
+[node name="InvertYToggle" type="CheckButton" parent="SettingsOverlay/Margin/VBox"]
+layout_mode = 2
+text = "Invert Camera Y"
+
+[node name="ResumeButton" type="Button" parent="SettingsOverlay/Margin/VBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+text = "Resume"
+
+[node name="GameOverOverlay" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -110.0
+offset_right = 200.0
+offset_bottom = 110.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Margin" type="MarginContainer" parent="GameOverOverlay"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="GameOverOverlay/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="GameOverOverlay/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.98, 0.42, 0.42, 1)
+theme_override_font_sizes/font_size = 20
+text = "Tercampak Keluar Kota!"
+horizontal_alignment = 1
+
+[node name="Desc" type="Label" parent="GameOverOverlay/Margin/VBox"]
+layout_mode = 2
+text = "Kamu tertangkap monster dan dilempar ke langit."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="RespawnButton" type="Button" parent="GameOverOverlay/Margin/VBox"]
+custom_minimum_size = Vector2(0, 46)
+layout_mode = 2
+text = "Main Lagi"

@@ -1,0 +1,54 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/main/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/world/ardenton_city.tscn" id="2_city"]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/ui/mobile_hud.tscn" id="4_hud"]
+[ext_resource type="Script" path="res://scripts/audio/sound_manager.gd" id="5_sound"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_day"]
+sky_top_color = Color(0.32, 0.58, 0.88, 1)
+sky_horizon_color = Color(0.75, 0.85, 0.94, 1)
+ground_bottom_color = Color(0.22, 0.25, 0.22, 1)
+ground_horizon_color = Color(0.68, 0.76, 0.82, 1)
+
+[sub_resource type="Sky" id="Sky_day"]
+sky_material = SubResource("ProceduralSkyMaterial_day")
+
+[sub_resource type="Environment" id="Environment_day"]
+background_mode = 2
+sky = SubResource("Sky_day")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.75
+tonemap_mode = 2
+fog_enabled = true
+fog_light_color = Color(0.76, 0.84, 0.92, 1)
+fog_density = 0.0045
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_day")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, -0.353553, 0.353553, 0, 0.707107, 0.707107, -0.5, -0.612372, 0.612372, 0, 28, 0)
+light_color = Color(1, 0.97, 0.9, 1)
+light_energy = 1.15
+shadow_enabled = true
+directional_shadow_mode = 0
+directional_shadow_max_distance = 65.0
+
+[node name="SoundManager" type="Node" parent="."]
+script = ExtResource("5_sound")
+
+[node name="LobbyCamera" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9, 0.43, 0, -0.43, 0.9, 28, 14.5, 16)
+fov = 65.0
+
+[node name="ArdentonCity" parent="." instance=ExtResource("2_city")]
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.15, 22)
+
+[node name="MobileHUD" parent="." instance=ExtResource("4_hud")]

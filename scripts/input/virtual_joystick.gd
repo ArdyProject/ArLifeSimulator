@@ -19,6 +19,9 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+
 	if event is InputEventScreenTouch:
 		var touch_event := event as InputEventScreenTouch
 		if touch_event.pressed:
@@ -37,7 +40,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
 		var mouse_btn := event as InputEventMouseButton
-		if mouse_btn.button_index == MOUSE_BUTTON_LEFT:
+		if mouse_btn.device >= 0 and mouse_btn.button_index == MOUSE_BUTTON_LEFT:
 			if mouse_btn.pressed and _touch_index == -1 and _is_point_inside(mouse_btn.position):
 				_mouse_active = true
 				_update_from_global_pos(mouse_btn.position)
@@ -48,8 +51,9 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _mouse_active:
 		var motion := event as InputEventMouseMotion
-		_update_from_global_pos(motion.position)
-		get_viewport().set_input_as_handled()
+		if motion.device >= 0:
+			_update_from_global_pos(motion.position)
+			get_viewport().set_input_as_handled()
 
 
 func _is_point_inside(global_pos: Vector2) -> bool:

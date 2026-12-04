@@ -49,7 +49,7 @@ var _loading_pct_label: Label
 var _loading_elapsed: float = 0.0
 var _loading_done: bool = false
 
-var _lobby_overlay: CenterContainer
+var _lobby_overlay: ColorRect
 var _name_input: LineEdit
 var _npc_val_label: Label
 var _monster_val_label: Label
@@ -90,9 +90,16 @@ func _ready() -> void:
 	invert_y_checkbox.toggled.connect(_on_invert_y_toggled)
 
 	_augment_gameplay_hud()
-	_build_loading_overlay()
 	_build_lobby_overlay()
 	_build_leaderboard_overlay()
+	_build_loading_overlay()
+
+	# Keep HUD order clean: Controls/TopBar/Crosshair < Lobby < GameOver < Settings < Leaderboard < Loading
+	move_child(_lobby_overlay, crosshair.get_index() + 1)
+	move_child(game_over_overlay, _lobby_overlay.get_index() + 1)
+	move_child(settings_panel, game_over_overlay.get_index() + 1)
+	move_child(_leaderboard_overlay, settings_panel.get_index() + 1)
+	move_child(_loading_overlay, _leaderboard_overlay.get_index() + 1)
 
 	set_gameplay_controls_visible(false)
 	show_loading_screen()
@@ -241,94 +248,119 @@ func _build_loading_overlay() -> void:
 
 
 func _build_lobby_overlay() -> void:
-	_lobby_overlay = CenterContainer.new()
+	_lobby_overlay = ColorRect.new()
 	_lobby_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_lobby_overlay.color = Color(0.03, 0.05, 0.10, 0.72)
 	_lobby_overlay.visible = false
 	add_child(_lobby_overlay)
 
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_lobby_overlay.add_child(center)
+
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(640, 0)
+	panel.custom_minimum_size = Vector2(1080, 580)
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.06, 0.09, 0.16, 0.94)
-	style.border_width_left = 1
-	style.border_width_top = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.border_color = Color(1, 1, 1, 0.16)
-	style.set_corner_radius_all(14)
+	style.bg_color = Color(0.06, 0.09, 0.16, 0.96)
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
+	style.border_color = Color(1, 1, 1, 0.18)
+	style.set_corner_radius_all(18)
 	panel.add_theme_stylebox_override("panel", style)
-	_lobby_overlay.add_child(panel)
+	center.add_child(panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_top", 20)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_top", 30)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_bottom", 30)
 	panel.add_child(margin)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 24)
+	hbox.add_theme_constant_override("separation", 34)
 	margin.add_child(hbox)
 
 	# Left column: Logo, Dev Credit, Name, Start / Leaderboard / Settings
 	var left_col := VBoxContainer.new()
-	left_col.custom_minimum_size = Vector2(250, 0)
-	left_col.add_theme_constant_override("separation", 10)
+	left_col.custom_minimum_size = Vector2(420, 0)
+	left_col.add_theme_constant_override("separation", 16)
 	hbox.add_child(left_col)
 
 	var brand_row := HBoxContainer.new()
-	brand_row.add_theme_constant_override("separation", 12)
+	brand_row.add_theme_constant_override("separation", 16)
 	var logo := TextureRect.new()
-	logo.custom_minimum_size = Vector2(56, 56)
+	logo.custom_minimum_size = Vector2(84, 84)
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.texture = load("res://assets/textures/arlife_logo.jpg") as Texture2D
 	brand_row.add_child(logo)
 
 	var brand_txt := VBoxContainer.new()
+	brand_txt.alignment = BoxContainer.ALIGNMENT_CENTER
+	brand_txt.add_theme_constant_override("separation", 4)
 	var game_t := Label.new()
 	game_t.text = "ArLife Simulator"
-	game_t.add_theme_font_size_override("font_size", 20)
-	var dev_t := Label.new()
-	dev_t.text = "Dev: ARDY LASRO GANDA SIHOMBING"
-	dev_t.add_theme_font_size_override("font_size", 11)
-	dev_t.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88, 1))
+	game_t.add_theme_font_size_override("font_size", 32)
+	var dev_lbl := Label.new()
+	dev_lbl.text = "Developer: ARDY LASRO GANDA SIHOMBING"
+	dev_lbl.add_theme_font_size_override("font_size", 14)
+	dev_lbl.add_theme_color_override("font_color", Color(0.80, 0.85, 0.92, 1))
 	brand_txt.add_child(game_t)
-	brand_txt.add_child(dev_t)
+	brand_txt.add_child(dev_lbl)
 	brand_row.add_child(brand_txt)
 	left_col.add_child(brand_row)
 
 	var name_lbl := Label.new()
 	name_lbl.text = "Nama Pemain"
-	name_lbl.add_theme_font_size_override("font_size", 12)
+	name_lbl.add_theme_font_size_override("font_size", 17)
 	left_col.add_child(name_lbl)
 
 	_name_input = LineEdit.new()
 	_name_input.text = _player_name
 	_name_input.max_length = 18
+	_name_input.custom_minimum_size = Vector2(0, 54)
+	_name_input.add_theme_font_size_override("font_size", 20)
 	_name_input.text_changed.connect(func(txt: String) -> void: _player_name = txt)
 	left_col.add_child(_name_input)
 
+	var spacer_left := Control.new()
+	spacer_left.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_child(spacer_left)
+
 	var start_btn := Button.new()
-	start_btn.text = "Mulai Bermain"
-	start_btn.custom_minimum_size = Vector2(0, 46)
+	start_btn.text = "MULAI BERMAIN"
+	start_btn.custom_minimum_size = Vector2(0, 68)
+	start_btn.add_theme_font_size_override("font_size", 22)
+	var start_normal := StyleBoxFlat.new()
+	start_normal.bg_color = Color(0.86, 0.15, 0.15, 1.0)
+	start_normal.set_corner_radius_all(12)
+	var start_hover := StyleBoxFlat.new()
+	start_hover.bg_color = Color(0.94, 0.22, 0.22, 1.0)
+	start_hover.set_corner_radius_all(12)
+	start_btn.add_theme_stylebox_override("normal", start_normal)
+	start_btn.add_theme_stylebox_override("hover", start_hover)
+	start_btn.add_theme_stylebox_override("pressed", start_hover)
 	start_btn.pressed.connect(func() -> void:
 		start_game_requested.emit(_name_input.text, _npc_count, _initial_monsters)
 	)
 	left_col.add_child(start_btn)
 
 	var sec_row := HBoxContainer.new()
-	sec_row.add_theme_constant_override("separation", 8)
+	sec_row.add_theme_constant_override("separation", 12)
 	var lb_btn := Button.new()
 	lb_btn.text = "Leaderboard"
 	lb_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lb_btn.custom_minimum_size = Vector2(0, 40)
+	lb_btn.custom_minimum_size = Vector2(0, 56)
+	lb_btn.add_theme_font_size_override("font_size", 18)
 	lb_btn.pressed.connect(func() -> void: show_leaderboard(true))
 
 	var set_btn := Button.new()
 	set_btn.text = "Settings"
 	set_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	set_btn.custom_minimum_size = Vector2(0, 40)
+	set_btn.custom_minimum_size = Vector2(0, 56)
+	set_btn.add_theme_font_size_override("font_size", 18)
 	set_btn.pressed.connect(func() -> void: set_settings_visible(true))
 	sec_row.add_child(lb_btn)
 	sec_row.add_child(set_btn)
@@ -337,16 +369,18 @@ func _build_lobby_overlay() -> void:
 	# Right column: Room Configuration (NPC count, Monster count, Wave Rules, Record)
 	var right_col := VBoxContainer.new()
 	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.add_theme_constant_override("separation", 12)
+	right_col.add_theme_constant_override("separation", 18)
 	hbox.add_child(right_col)
 
 	var header_row := HBoxContainer.new()
 	var room_title := Label.new()
 	room_title.text = "Pengaturan Room"
 	room_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	room_title.add_theme_font_size_override("font_size", 17)
+	room_title.add_theme_font_size_override("font_size", 24)
 	_lobby_mute_btn = Button.new()
 	_lobby_mute_btn.text = "Audio Aktif"
+	_lobby_mute_btn.custom_minimum_size = Vector2(150, 48)
+	_lobby_mute_btn.add_theme_font_size_override("font_size", 17)
 	_lobby_mute_btn.pressed.connect(func() -> void:
 		_audio_muted = not _audio_muted
 		_sync_audio_ui()
@@ -357,20 +391,42 @@ func _build_lobby_overlay() -> void:
 	right_col.add_child(header_row)
 
 	# NPC Stepper
+	var npc_panel := PanelContainer.new()
+	var row_style := StyleBoxFlat.new()
+	row_style.bg_color = Color(0.04, 0.06, 0.12, 0.95)
+	row_style.border_width_left = 1
+	row_style.border_width_top = 1
+	row_style.border_width_right = 1
+	row_style.border_width_bottom = 1
+	row_style.border_color = Color(1, 1, 1, 0.12)
+	row_style.set_corner_radius_all(12)
+	npc_panel.add_theme_stylebox_override("panel", row_style)
+	var npc_pad := MarginContainer.new()
+	npc_pad.add_theme_constant_override("margin_left", 18)
+	npc_pad.add_theme_constant_override("margin_top", 14)
+	npc_pad.add_theme_constant_override("margin_right", 18)
+	npc_pad.add_theme_constant_override("margin_bottom", 14)
+	npc_panel.add_child(npc_pad)
+
 	var npc_row := HBoxContainer.new()
+	npc_row.add_theme_constant_override("separation", 12)
 	var npc_lbl := Label.new()
 	npc_lbl.text = "Jumlah NPC Warga (5-20)"
 	npc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	npc_lbl.add_theme_font_size_override("font_size", 19)
 	var npc_minus := Button.new()
-	npc_minus.text = " - "
-	npc_minus.custom_minimum_size = Vector2(36, 36)
+	npc_minus.text = "-"
+	npc_minus.custom_minimum_size = Vector2(58, 54)
+	npc_minus.add_theme_font_size_override("font_size", 24)
 	_npc_val_label = Label.new()
 	_npc_val_label.text = str(_npc_count)
-	_npc_val_label.custom_minimum_size = Vector2(36, 0)
+	_npc_val_label.custom_minimum_size = Vector2(52, 0)
 	_npc_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_npc_val_label.add_theme_font_size_override("font_size", 24)
 	var npc_plus := Button.new()
-	npc_plus.text = " + "
-	npc_plus.custom_minimum_size = Vector2(36, 36)
+	npc_plus.text = "+"
+	npc_plus.custom_minimum_size = Vector2(58, 54)
+	npc_plus.add_theme_font_size_override("font_size", 24)
 	npc_minus.pressed.connect(func() -> void:
 		_npc_count = maxi(5, _npc_count - 1)
 		_npc_val_label.text = str(_npc_count)
@@ -385,23 +441,39 @@ func _build_lobby_overlay() -> void:
 	npc_row.add_child(npc_minus)
 	npc_row.add_child(_npc_val_label)
 	npc_row.add_child(npc_plus)
-	right_col.add_child(npc_row)
+	npc_pad.add_child(npc_row)
+	right_col.add_child(npc_panel)
 
 	# Monster Stepper
+	var mon_panel := PanelContainer.new()
+	mon_panel.add_theme_stylebox_override("panel", row_style)
+	var mon_pad := MarginContainer.new()
+	mon_pad.add_theme_constant_override("margin_left", 18)
+	mon_pad.add_theme_constant_override("margin_top", 14)
+	mon_pad.add_theme_constant_override("margin_right", 18)
+	mon_pad.add_theme_constant_override("margin_bottom", 14)
+	mon_panel.add_child(mon_pad)
+
 	var mon_row := HBoxContainer.new()
+	mon_row.add_theme_constant_override("separation", 12)
 	var mon_lbl := Label.new()
 	mon_lbl.text = "Monster Awal Wave 1 (1-3)"
 	mon_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mon_lbl.add_theme_font_size_override("font_size", 19)
 	var mon_minus := Button.new()
-	mon_minus.text = " - "
-	mon_minus.custom_minimum_size = Vector2(36, 36)
+	mon_minus.text = "-"
+	mon_minus.custom_minimum_size = Vector2(58, 54)
+	mon_minus.add_theme_font_size_override("font_size", 24)
 	_monster_val_label = Label.new()
 	_monster_val_label.text = str(_initial_monsters)
-	_monster_val_label.custom_minimum_size = Vector2(36, 0)
+	_monster_val_label.custom_minimum_size = Vector2(52, 0)
 	_monster_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_monster_val_label.add_theme_font_size_override("font_size", 24)
+	_monster_val_label.add_theme_color_override("font_color", Color(0.98, 0.45, 0.45, 1))
 	var mon_plus := Button.new()
-	mon_plus.text = " + "
-	mon_plus.custom_minimum_size = Vector2(36, 36)
+	mon_plus.text = "+"
+	mon_plus.custom_minimum_size = Vector2(58, 54)
+	mon_plus.add_theme_font_size_override("font_size", 24)
 	mon_minus.pressed.connect(func() -> void:
 		_initial_monsters = maxi(1, _initial_monsters - 1)
 		_monster_val_label.text = str(_initial_monsters)
@@ -416,18 +488,19 @@ func _build_lobby_overlay() -> void:
 	mon_row.add_child(mon_minus)
 	mon_row.add_child(_monster_val_label)
 	mon_row.add_child(mon_plus)
-	right_col.add_child(mon_row)
+	mon_pad.add_child(mon_row)
+	right_col.add_child(mon_panel)
 
 	var rules_lbl := Label.new()
 	rules_lbl.text = "Aturan Wave: 10s persiapan -> 25s monster berburu -> 10s persiapan -> Wave berikutnya (+1 Monster)."
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	rules_lbl.add_theme_font_size_override("font_size", 12)
-	rules_lbl.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88, 1))
+	rules_lbl.add_theme_font_size_override("font_size", 16)
+	rules_lbl.add_theme_color_override("font_color", Color(0.78, 0.83, 0.90, 1))
 	right_col.add_child(rules_lbl)
 
 	_lobby_record_label = Label.new()
 	_lobby_record_label.text = "Belum ada catatan skor."
-	_lobby_record_label.add_theme_font_size_override("font_size", 12)
+	_lobby_record_label.add_theme_font_size_override("font_size", 17)
 	_lobby_record_label.add_theme_color_override("font_color", Color(0.98, 0.78, 0.25, 1))
 	right_col.add_child(_lobby_record_label)
 
@@ -444,60 +517,68 @@ func _build_leaderboard_overlay() -> void:
 	_leaderboard_overlay.add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 320)
+	panel.custom_minimum_size = Vector2(700, 480)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.06, 0.09, 0.16, 0.98)
-	style.border_width_left = 1
-	style.border_width_top = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
+	style.border_width_left = 2
+	style.border_width_top = 2
+	style.border_width_right = 2
+	style.border_width_bottom = 2
 	style.border_color = Color(1, 1, 1, 0.16)
-	style.set_corner_radius_all(12)
+	style.set_corner_radius_all(16)
 	panel.add_theme_stylebox_override("panel", style)
 	center.add_child(panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 20)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_right", 20)
-	margin.add_theme_constant_override("margin_bottom", 18)
+	margin.add_theme_constant_override("margin_left", 28)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_bottom", 24)
 	panel.add_child(margin)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
+	vbox.add_theme_constant_override("separation", 14)
 	margin.add_child(vbox)
 
 	var title := Label.new()
 	title.text = "Leaderboard Survival"
-	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_font_size_override("font_size", 26)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 
 	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(420, 190)
+	scroll.custom_minimum_size = Vector2(640, 280)
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(scroll)
 
 	_leaderboard_rows_box = VBoxContainer.new()
 	_leaderboard_rows_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_leaderboard_rows_box.add_theme_constant_override("separation", 6)
+	_leaderboard_rows_box.add_theme_constant_override("separation", 8)
 	scroll.add_child(_leaderboard_rows_box)
 
 	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 10)
+	btn_row.add_theme_constant_override("separation", 14)
 	var reset_btn := Button.new()
 	reset_btn.text = "Reset Skor"
+	reset_btn.custom_minimum_size = Vector2(150, 52)
+	reset_btn.add_theme_font_size_override("font_size", 17)
 	reset_btn.pressed.connect(func() -> void:
 		LeaderboardStore.clear_all()
 		refresh_leaderboard_entries([])
 	)
 	var close_btn := Button.new()
 	close_btn.text = "Tutup"
+	close_btn.custom_minimum_size = Vector2(0, 52)
+	close_btn.add_theme_font_size_override("font_size", 18)
 	close_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	close_btn.pressed.connect(func() -> void: show_leaderboard(false))
 	btn_row.add_child(reset_btn)
 	btn_row.add_child(close_btn)
 	vbox.add_child(btn_row)
+
+	settings_panel.custom_minimum_size = Vector2(560, 0)
+	resume_button.custom_minimum_size = Vector2(0, 54)
+	resume_button.add_theme_font_size_override("font_size", 18)
 
 
 func bind_player(player: PlayerController) -> void:

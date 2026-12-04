@@ -39,7 +39,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and Input.get_mouse_mode() != Input.MOUSE_MODE_CAPTURED:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT:
+		if mb.device >= 0 and mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed and _touch_index == -1 and get_global_rect().has_point(mb.position):
 				_mouse_pressed = true
 				_handle_press()

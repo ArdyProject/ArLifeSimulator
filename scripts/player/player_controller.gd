@@ -3,6 +3,7 @@ class_name PlayerController
 
 signal player_flung
 signal footstep_stepped(is_sprinting: bool)
+signal weapon_fired(origin: Vector3, dir: Vector3)
 
 @export_group("Movement")
 @export var walk_speed: float = 4.8
@@ -23,13 +24,19 @@ signal footstep_stepped(is_sprinting: bool)
 
 @onready var head: Node3D = $Head
 @onready var camera: Camera3D = $Head/Camera3D
+@onready var viewmodel: Node3D = $Head/Camera3D/ViewModel
 @onready var left_arm_pivot: Node3D = $Head/Camera3D/ViewModel/LeftArmPivot
 @onready var right_arm_pivot: Node3D = $Head/Camera3D/ViewModel/RightArmPivot
+@onready var muzzle_flash: MeshInstance3D = $Head/Camera3D/ViewModel/RightArmPivot/MuzzleFlash
 
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var _touch_move_input: Vector2 = Vector2.ZERO
 var _touch_sprinting: bool = false
 var _jump_requested: bool = false
+var _is_firing_input: bool = false
+var _shoot_cooldown: float = 0.0
+var _recoil_kick: float = 0.0
+var _muzzle_flash_timer: float = 0.0
 
 var _target_yaw: float = 0.0
 var _target_pitch: float = 0.0
@@ -98,19 +105,47 @@ func reset_for_new_run() -> void:
 	_touch_move_input = Vector2.ZERO
 	_touch_sprinting = false
 	_jump_requested = false
+	_is_firing_input = false
+	_shoot_cooldown = 0.0
+	_recoil_kick = 0.0
+	_muzzle_flash_timer = 0.0
+	if muzzle_flash != null:
+		muzzle_flash.visible = false
+	if viewmodel != null:
+		viewmodel.visible = true
 
 
 func is_active_target() -> bool:
 	return _gameplay_active and not _is_flung
 
 
-func set_skin_color(jacket_col: Color) -> void:
+func set_spectating_view(spectating: bool) -> void:
+	if viewmodel != null:
+		viewmodel.visible = not spectating
+
+
+func set_firing(active: bool) -> void:
+	_is_firing_input = active
+
+
+func get_muzzle_world_pos() -> Vector3:
+	if muzzle_flash != null:
+		return muzzle_flash.global_position
+	return camera.global_position
+
+
+func set_skin_color(jacket_col: Color, accent_col: Color = Color(0.22, 0.74, 0.97, 1)) -> void:
 	var left_sleeve := left_arm_pivot.get_node_or_null("Sleeve") as MeshInstance3D
 	if left_sleeve != null and left_sleeve.material_override is StandardMaterial3D:
 		(left_sleeve.material_override as StandardMaterial3D).albedo_color = jacket_col
 	var right_sleeve := right_arm_pivot.get_node_or_null("Sleeve") as MeshInstance3D
 	if right_sleeve != null and right_sleeve.material_override is StandardMaterial3D:
 		(right_sleeve.material_override as StandardMaterial3D).albedo_color = jacket_col
+	var strip := right_arm_pivot.get_node_or_null("BlasterStrip") as MeshInstance3D
+	if strip != null and strip.material_override is StandardMaterial3D:
+		var mat := strip.material_override as StandardMaterial3D
+		mat.albedo_color = accent_col
+		mat.emission = accent_col
 
 
 func get_yaw() -> float:
@@ -224,6 +259,27 @@ func _process(delta: float) -> void:
 	head.rotation.x = _current_pitch + shake_x
 	camera.rotation.z = lerpf(camera.rotation.z, shake_z, 1.0 - exp(-18.0 * delta))
 
+	_shoot_cooldown = maxf(0.0, _shoot_cooldown - delta)
+	var wants_fire := _gameplay_active and not _is_flung and (
+		_is_firing_input
+		or Input.is_key_pressed(KEY_F)
+		or (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	)
+	if wants_fire and _shoot_cooldown <= 0.0:
+		_shoot_cooldown = 0.125
+		_recoil_kick = 1.0
+		_muzzle_flash_timer = 0.05
+		if muzzle_flash != null:
+			muzzle_flash.visible = true
+		var aim_dir := -camera.global_transform.basis.z.normalized()
+		weapon_fired.emit(camera.global_position, aim_dir)
+
+	if _muzzle_flash_timer > 0.0:
+		_muzzle_flash_timer = maxf(0.0, _muzzle_flash_timer - delta)
+		if _muzzle_flash_timer <= 0.0 and muzzle_flash != null:
+			muzzle_flash.visible = false
+	_recoil_kick = maxf(0.0, _recoil_kick - delta * 8.5)
+
 	_update_viewmodel(delta, shake_pos_y)
 
 
@@ -250,14 +306,14 @@ func _update_viewmodel(delta: float, shake_pos_y: float = 0.0) -> void:
 	camera.position.y = lerpf(camera.position.y, target_cam_y, vm_blend)
 
 	var target_left_pos := _left_arm_base_pos + Vector3(bob_x, breathe + bob_y + air_offset, swing * 0.28)
-	var target_right_pos := _right_arm_base_pos + Vector3(bob_x, breathe + bob_y + air_offset, -swing * 0.28)
+	var target_right_pos := _right_arm_base_pos + Vector3(bob_x * 0.5, breathe * 0.6 + bob_y * 0.5 + air_offset, -swing * 0.14 + _recoil_kick * 0.065)
 	var target_left_rot := _left_arm_base_rot + Vector3(swing * 1.35, 0.0, 0.0)
-	var target_right_rot := _right_arm_base_rot + Vector3(-swing * 1.35, 0.0, 0.0)
+	var target_right_rot := _right_arm_base_rot + Vector3(-swing * 0.45 + _recoil_kick * 0.12, 0.0, 0.0)
 
 	left_arm_pivot.position = left_arm_pivot.position.lerp(target_left_pos, vm_blend)
-	right_arm_pivot.position = right_arm_pivot.position.lerp(target_right_pos, vm_blend)
+	right_arm_pivot.position = right_arm_pivot.position.lerp(target_right_pos, 1.0 - exp(-22.0 * delta))
 	left_arm_pivot.rotation = left_arm_pivot.rotation.lerp(target_left_rot, vm_blend)
-	right_arm_pivot.rotation = right_arm_pivot.rotation.lerp(target_right_rot, vm_blend)
+	right_arm_pivot.rotation = right_arm_pivot.rotation.lerp(target_right_rot, 1.0 - exp(-22.0 * delta))
 
 
 func _physics_process(delta: float) -> void:

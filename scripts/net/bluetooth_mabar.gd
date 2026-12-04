@@ -4,6 +4,8 @@ class_name BluetoothMabar
 signal session_updated(state: Dictionary)
 signal start_match_received(npc_count: int, initial_monsters: int)
 signal remote_pose_received(pose: Dictionary)
+signal remote_monster_hit_received(monster_id: int, hp_after: float)
+signal rematch_signal_received(sig: Dictionary)
 
 const DISCOVERY_PORT := 42420
 const GAME_PORT := 42421
@@ -17,12 +19,13 @@ var room_code: String = ""
 var is_host: bool = false
 var local_ready: bool = false
 var npc_count: int = 10
-var initial_monsters: int = 1
+var initial_monsters: int = 10
 
 var peer_info: Dictionary = {}
 var bluetooth_devices: Array[Dictionary] = []
 var discovered_rooms: Array[Dictionary] = []
 var status_message: String = "Siap memindai Bluetooth / jaringan lokal (PAN / Hotspot)."
+var validation_error: String = ""
 
 var _bt_plugin: Object = null
 var _discovery_udp := PacketPeerUDP.new()
@@ -87,13 +90,14 @@ func create_host_room(p_npc: int, p_monsters: int) -> void:
 	_bind_sockets()
 	in_room = true
 	is_host = true
-	local_ready = true
+	local_ready = false
 	npc_count = p_npc
 	initial_monsters = p_monsters
 	room_code = "ARD-%04d" % (randi() % 9000 + 1000)
 	peer_info = {}
 	_peer_ip = ""
-	status_message = "Room %s dibuat! Menunggu teman Bluetooth bergabung..." % room_code
+	validation_error = ""
+	status_message = "Room %s dibuat! Menunggu teman bergabung & tekan Siap." % room_code
 	_broadcast_host_beacon()
 	emit_state()
 
@@ -105,10 +109,11 @@ func join_room_by_ip(ip: String, target_code: String = "") -> void:
 		clean_ip = "192.168.44.1"
 	in_room = true
 	is_host = false
-	local_ready = true
+	local_ready = false
 	room_code = target_code if not target_code.is_empty() else "ARD-JOIN"
 	_peer_ip = clean_ip
-	status_message = "Menghubungi Host %s..." % clean_ip
+	validation_error = ""
+	status_message = "Menghubungi Host %s... Tekan Tandai Siap!" % clean_ip
 	_send_game_packet({
 		"t": "join",
 		"id": local_id,
@@ -121,6 +126,7 @@ func join_room_by_ip(ip: String, target_code: String = "") -> void:
 
 func toggle_ready() -> void:
 	local_ready = not local_ready
+	validation_error = ""
 	if not _peer_ip.is_empty():
 		_send_game_packet({
 			"t": "ready",
@@ -132,9 +138,25 @@ func toggle_ready() -> void:
 	emit_state()
 
 
-func request_start_match() -> void:
+func request_start_match() -> bool:
 	if not in_room:
-		return
+		return false
+
+	var unready_list: Array[String] = []
+	if not local_ready:
+		unready_list.append("%s (Kamu)" % local_name)
+	if not peer_info.is_empty() and not bool(peer_info.get("ready", false)):
+		unready_list.append(str(peer_info.get("name", "Teman")))
+
+	if not unready_list.is_empty():
+		validation_error = "Belum ready semua! (%s belum tekan Siap)" % " & ".join(unready_list)
+		status_message = validation_error
+		emit_state()
+		return false
+
+	validation_error = ""
+	emit_state()
+
 	if not _peer_ip.is_empty():
 		_send_game_packet({
 			"t": "start",
@@ -142,6 +164,7 @@ func request_start_match() -> void:
 			"mon": initial_monsters,
 		})
 	start_match_received.emit(npc_count, initial_monsters)
+	return true
 
 
 func leave_room() -> void:
@@ -153,6 +176,7 @@ func leave_room() -> void:
 	room_code = ""
 	peer_info = {}
 	_peer_ip = ""
+	validation_error = ""
 	status_message = "Keluar dari Room."
 	emit_state()
 
@@ -171,6 +195,46 @@ func broadcast_pose(pos: Vector3, yaw: float, speed: float, is_flung: bool) -> v
 		"yaw": yaw,
 		"spd": speed,
 		"fl": is_flung,
+	})
+
+
+func broadcast_monster_hit(monster_id: int, hp_after: float) -> void:
+	if not in_room or _peer_ip.is_empty():
+		return
+	_send_game_packet({
+		"t": "hit",
+		"id": local_id,
+		"mid": monster_id,
+		"hp": hp_after,
+	})
+
+
+func send_rematch_request() -> void:
+	if not in_room or _peer_ip.is_empty():
+		return
+	_send_game_packet({
+		"t": "rematch_req",
+		"id": local_id,
+		"name": local_name,
+	})
+
+
+func send_rematch_response(accepted: bool) -> void:
+	if not in_room or _peer_ip.is_empty():
+		return
+	_send_game_packet({
+		"t": "rematch_resp",
+		"id": local_id,
+		"acc": accepted,
+	})
+
+
+func send_return_lobby_together() -> void:
+	if not in_room or _peer_ip.is_empty():
+		return
+	_send_game_packet({
+		"t": "ret_lobby",
+		"id": local_id,
 	})
 
 
@@ -268,10 +332,11 @@ func _handle_game_packet(pkt: Dictionary, sender_ip: String) -> void:
 					"id": pid,
 					"name": str(pkt.get("name", "Teman")),
 					"skin": str(pkt.get("skin", "crimson")),
-					"ready": true,
+					"ready": false,
 					"is_host": false,
 				}
-				status_message = "%s masuk ke Room %s!" % [peer_info["name"], room_code]
+				validation_error = ""
+				status_message = "%s masuk ke Room %s! Pastikan keduanya menekan Siap." % [peer_info["name"], room_code]
 				_send_game_packet({
 					"t": "sync",
 					"id": local_id,
@@ -293,9 +358,10 @@ func _handle_game_packet(pkt: Dictionary, sender_ip: String) -> void:
 					"id": pid,
 					"name": str(pkt.get("name", "Host")),
 					"skin": str(pkt.get("skin", "cobalt")),
-					"ready": bool(pkt.get("ready", true)),
+					"ready": bool(pkt.get("ready", false)),
 					"is_host": true,
 				}
+				validation_error = ""
 				status_message = "Terhubung ke Room %s bersama %s!" % [room_code, peer_info["name"]]
 				emit_state()
 		"ready":
@@ -308,9 +374,11 @@ func _handle_game_packet(pkt: Dictionary, sender_ip: String) -> void:
 					"ready": bool(pkt.get("ready", false)),
 					"is_host": not is_host,
 				}
+				validation_error = ""
 				emit_state()
 		"start":
 			if in_room:
+				validation_error = ""
 				start_match_received.emit(int(pkt.get("npc", npc_count)), int(pkt.get("mon", initial_monsters)))
 		"leave":
 			if in_room:
@@ -321,6 +389,18 @@ func _handle_game_packet(pkt: Dictionary, sender_ip: String) -> void:
 		"pose":
 			if in_room:
 				remote_pose_received.emit(pkt)
+		"hit":
+			if in_room:
+				remote_monster_hit_received.emit(int(pkt.get("mid", -1)), float(pkt.get("hp", 0.0)))
+		"rematch_req":
+			if in_room:
+				rematch_signal_received.emit({"type": "request", "from_name": str(pkt.get("name", "Teman"))})
+		"rematch_resp":
+			if in_room:
+				rematch_signal_received.emit({"type": "response", "accepted": bool(pkt.get("acc", false))})
+		"ret_lobby":
+			if in_room:
+				rematch_signal_received.emit({"type": "return_lobby"})
 
 
 func _on_native_bt_device(dev_name: String, dev_addr: String) -> void:
@@ -380,6 +460,7 @@ func get_state_dict() -> Dictionary:
 		"devices": bluetooth_devices.duplicate(),
 		"rooms": discovered_rooms.duplicate(),
 		"status": status_message,
+		"validation_error": validation_error,
 	}
 
 

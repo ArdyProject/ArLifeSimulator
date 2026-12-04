@@ -4,12 +4,15 @@ class_name CityMonster
 signal monster_landed
 signal npc_flung
 signal target_flung(target_name: String)
+signal monster_died(monster_id: int)
 
 enum State {
 	IDLE,
 	DESCENDING,
 	HUNTING,
 }
+
+const MAX_HP := 100.0
 
 @export var chase_speed: float = 7.2
 @export var turn_speed: float = 8.0
@@ -18,11 +21,17 @@ enum State {
 
 @onready var model_root: Node3D = $Model
 
+var monster_id: int = 0
+var hp: float = MAX_HP
 var _state: State = State.IDLE
 var _stride_time: float = 0.0
 var _attack_cooldown: float = 0.0
 var _landing_impact_timer: float = 0.0
 var _current_speed: float = 0.0
+
+var _hp_bar_pivot: Node3D = null
+var _hp_bar_fill: MeshInstance3D = null
+var _hp_bar_mat: StandardMaterial3D = null
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
 var _patrol_points: Array[Vector3] = [
 	Vector3(0.0, 0.05, 0.0),
@@ -44,12 +53,43 @@ var _debris_items: Array[Dictionary] = []
 
 func _ready() -> void:
 	_base_model_y = model_root.position.y
+	_build_hp_bar()
 	reset_idle()
+
+
+func _build_hp_bar() -> void:
+	_hp_bar_pivot = Node3D.new()
+	_hp_bar_pivot.position = Vector3(0.0, 3.85, 0.0)
+	_hp_bar_pivot.visible = false
+	add_child(_hp_bar_pivot)
+
+	var bg_mesh := BoxMesh.new()
+	bg_mesh.size = Vector3(1.45, 0.16, 0.03)
+	var bg_mat := StandardMaterial3D.new()
+	bg_mat.albedo_color = Color(0.06, 0.08, 0.12, 0.92)
+	bg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var bg := MeshInstance3D.new()
+	bg.mesh = bg_mesh
+	bg.material_override = bg_mat
+	_hp_bar_pivot.add_child(bg)
+
+	var fill_mesh := BoxMesh.new()
+	fill_mesh.size = Vector3(1.38, 0.10, 0.04)
+	_hp_bar_mat = StandardMaterial3D.new()
+	_hp_bar_mat.albedo_color = Color(0.96, 0.62, 0.04, 1.0)
+	_hp_bar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hp_bar_fill = MeshInstance3D.new()
+	_hp_bar_fill.mesh = fill_mesh
+	_hp_bar_fill.material_override = _hp_bar_mat
+	_hp_bar_fill.position = Vector3(0.0, 0.0, 0.025)
+	_hp_bar_pivot.add_child(_hp_bar_fill)
 
 
 func reset_idle() -> void:
 	_state = State.IDLE
 	visible = false
+	hp = MAX_HP
+	_sync_hp_bar()
 	collision_layer = 0
 	collision_mask = 0
 	_current_speed = 0.0
@@ -70,6 +110,8 @@ func reset_idle() -> void:
 func begin_drop(spot: Vector3, start_height: float = 44.0) -> void:
 	landing_spot = spot
 	visible = true
+	hp = MAX_HP
+	_sync_hp_bar()
 	collision_layer = 0
 	collision_mask = 0
 	_state = State.DESCENDING
@@ -83,6 +125,8 @@ func begin_drop(spot: Vector3, start_height: float = 44.0) -> void:
 func retreat_to_sky() -> void:
 	_state = State.IDLE
 	visible = false
+	if _hp_bar_pivot != null:
+		_hp_bar_pivot.visible = false
 	collision_layer = 0
 	collision_mask = 0
 	if is_in_group("active_monsters"):
@@ -90,7 +134,53 @@ func retreat_to_sky() -> void:
 
 
 func is_active_on_ground() -> bool:
-	return _state == State.HUNTING
+	return _state == State.HUNTING and visible
+
+
+func take_damage(amount: float) -> Dictionary:
+	if _state != State.HUNTING or not visible or hp <= 0.0:
+		return {"killed": false, "hp_after": hp}
+	hp = maxf(0.0, hp - amount)
+	_sync_hp_bar()
+	var killed := hp <= 0.0
+	if killed:
+		_die_in_place()
+	return {"killed": killed, "hp_after": hp}
+
+
+func apply_remote_hit(hp_after: float) -> bool:
+	if _state != State.HUNTING or not visible or hp <= 0.0:
+		return false
+	hp = minf(hp, maxf(0.0, hp_after))
+	_sync_hp_bar()
+	if hp <= 0.0:
+		_die_in_place()
+		return true
+	return false
+
+
+func _sync_hp_bar() -> void:
+	if _hp_bar_pivot == null or _hp_bar_fill == null or _hp_bar_mat == null:
+		return
+	var ratio := clampf(hp / MAX_HP, 0.0, 1.0)
+	_hp_bar_pivot.visible = (_state == State.HUNTING and visible and hp < MAX_HP and hp > 0.0)
+	_hp_bar_fill.scale.x = maxf(0.01, ratio)
+	_hp_bar_fill.position.x = -(1.0 - ratio) * 0.69
+	_hp_bar_mat.albedo_color = Color(0.96, 0.62, 0.04, 1.0) if ratio > 0.5 else Color(0.94, 0.25, 0.25, 1.0)
+
+
+func _die_in_place() -> void:
+	_state = State.IDLE
+	visible = false
+	if _hp_bar_pivot != null:
+		_hp_bar_pivot.visible = false
+	collision_layer = 0
+	collision_mask = 0
+	if is_in_group("active_monsters"):
+		remove_from_group("active_monsters")
+	landing_spot = global_position
+	_trigger_landing_effects()
+	monster_died.emit(monster_id)
 
 
 func _physics_process(delta: float) -> void:
@@ -114,6 +204,10 @@ func _physics_process(delta: float) -> void:
 				_trigger_landing_effects()
 				monster_landed.emit()
 		State.HUNTING:
+			if _hp_bar_pivot != null and _hp_bar_pivot.visible:
+				var cam := get_viewport().get_camera_3d()
+				if cam != null:
+					_hp_bar_pivot.look_at(cam.global_position, Vector3.UP)
 			_process_hunting(delta)
 
 

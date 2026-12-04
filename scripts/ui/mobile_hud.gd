@@ -19,6 +19,11 @@ signal room_leave_requested
 signal respawn_requested
 signal back_to_lobby_requested
 signal loading_finished
+signal shoot_changed(active: bool)
+signal spectate_requested
+signal rematch_requested
+signal rematch_responded(accepted: bool)
+signal return_lobby_together_requested
 
 const SKIN_ORDER: Array[String] = ["cobalt", "crimson", "tactical", "hazard", "stealth"]
 const PLAYER_AVATAR_SCENE: PackedScene = preload("res://assets/models/player_avatar.glb")
@@ -102,16 +107,93 @@ var _leaderboard_overlay: ColorRect
 var _leaderboard_rows_box: VBoxContainer
 
 var _game_over_rank_label: Label
+var _game_over_title_label: Label
 var _game_over_home_btn: Button
 var _game_over_lb_btn: Button
+var _game_over_btn_row: HBoxContainer
+var _spectate_btn: Button
+var _rematch_btn: Button
+var _return_lobby_btn: Button
+
+var _shoot_button: TouchActionButton
+var _radar_panel: PanelContainer
+var _radar_canvas: RadarCanvas
+var _radar_friend_lbl: Label
+var _radar_monster_lbl: Label
+
+var _spectate_banner: PanelContainer
+var _spectate_label: Label
+
+var _rematch_overlay: ColorRect
+var _rematch_title_lbl: Label
+var _rematch_desc_lbl: Label
+var _rematch_btn_row: HBoxContainer
+var _rematch_wait_cancel_btn: Button
+
+var _countdown_overlay: ColorRect
+var _countdown_num_lbl: Label
+
+var _room_validation_lbl: Label
 
 var _npc_count: int = 10
-var _initial_monsters: int = 1
+var _initial_monsters: int = 10
 var _audio_muted: bool = false
 var _audio_volume: float = 0.75
 var _player_name: String = "Player"
 var _skin_id: String = "cobalt"
 var _mabar_state: Dictionary = {}
+var _is_mabar_match: bool = false
+var _is_spectating: bool = false
+
+
+class RadarCanvas extends Control:
+	const MAP_HALF_SPAN := 44.0
+	var local_pos: Vector2 = Vector2.ZERO
+	var local_yaw: float = 0.0
+	var has_friend: bool = false
+	var friend_pos: Vector2 = Vector2.ZERO
+	var friend_alive: bool = false
+	var monsters: Array[Vector2] = []
+
+	func _to_map(wx: float, wz: float) -> Vector2:
+		var half := size.x * 0.5
+		var span := maxf(8.0, half - 8.0)
+		var cx := clampf(wx, -MAP_HALF_SPAN, MAP_HALF_SPAN) / MAP_HALF_SPAN
+		var cz := clampf(wz, -MAP_HALF_SPAN, MAP_HALF_SPAN) / MAP_HALF_SPAN
+		return Vector2(half + cx * span, half + cz * span)
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var c := w * 0.5
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.035, 0.055, 0.10, 1.0))
+		draw_rect(Rect2(0.0, c - 6.0, w, 12.0), Color(0.12, 0.16, 0.23, 1.0))
+		draw_rect(Rect2(c - 6.0, 0.0, 12.0, h), Color(0.12, 0.16, 0.23, 1.0))
+		draw_line(Vector2(0.0, c), Vector2(w, c), Color(0.20, 0.25, 0.33, 1.0), 1.0)
+		draw_line(Vector2(c, 0.0), Vector2(c, h), Color(0.20, 0.25, 0.33, 1.0), 1.0)
+		draw_rect(Rect2(3.0, 3.0, w - 6.0, h - 6.0), Color(0.58, 0.64, 0.72, 0.25), false, 1.0)
+
+		for m in monsters:
+			draw_circle(_to_map(m.x, m.y), 2.8, Color(0.94, 0.27, 0.27, 0.92))
+
+		if has_friend:
+			var fp := _to_map(friend_pos.x, friend_pos.y)
+			var halo_col := Color(0.06, 0.72, 0.50, 0.28) if friend_alive else Color(0.97, 0.44, 0.44, 0.25)
+			var dot_col := Color(0.20, 0.83, 0.60, 1.0) if friend_alive else Color(0.97, 0.44, 0.44, 1.0)
+			draw_circle(fp, 6.2, halo_col)
+			draw_circle(fp, 4.0, Color.WHITE)
+			draw_circle(fp, 3.0, dot_col)
+
+		var lp := _to_map(local_pos.x, local_pos.y)
+		var rot := -local_yaw
+		var pts := PackedVector2Array([
+			lp + Vector2(0.0, -5.8).rotated(rot),
+			lp + Vector2(4.2, 4.4).rotated(rot),
+			lp + Vector2(0.0, 2.0).rotated(rot),
+			lp + Vector2(-4.2, 4.4).rotated(rot),
+		])
+		draw_colored_polygon(pts, Color(0.38, 0.65, 0.98, 1.0))
+		draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color.WHITE, 1.0)
 
 
 func _ready() -> void:
@@ -140,14 +222,17 @@ func _ready() -> void:
 	_augment_gameplay_hud()
 	_build_lobby_overlay()
 	_build_leaderboard_overlay()
+	_build_rematch_and_countdown_overlays()
 	_build_loading_overlay()
 
-	# Keep HUD order clean: Controls/TopBar/Crosshair < Lobby < GameOver < Settings < Leaderboard < Loading
+	# Keep HUD order clean: Controls/TopBar/Crosshair < Lobby < GameOver < Settings < Leaderboard < Rematch < Countdown < Loading
 	move_child(_lobby_overlay, crosshair.get_index() + 1)
 	move_child(game_over_overlay, _lobby_overlay.get_index() + 1)
 	move_child(settings_panel, game_over_overlay.get_index() + 1)
 	move_child(_leaderboard_overlay, settings_panel.get_index() + 1)
-	move_child(_loading_overlay, _leaderboard_overlay.get_index() + 1)
+	move_child(_rematch_overlay, _leaderboard_overlay.get_index() + 1)
+	move_child(_countdown_overlay, _rematch_overlay.get_index() + 1)
+	move_child(_loading_overlay, _countdown_overlay.get_index() + 1)
 
 	set_gameplay_controls_visible(false)
 	show_loading_screen()
@@ -175,6 +260,98 @@ func _augment_gameplay_hud() -> void:
 	_home_top_btn.offset_bottom = 54.0
 	_home_top_btn.pressed.connect(func() -> void: back_to_lobby_requested.emit())
 	$TopBar.add_child(_home_top_btn)
+
+	# Top-left Minimap Radar
+	_radar_panel = PanelContainer.new()
+	var r_sb := StyleBoxFlat.new()
+	r_sb.bg_color = Color(0.06, 0.09, 0.16, 0.78)
+	r_sb.border_color = Color(1.0, 1.0, 1.0, 0.18)
+	r_sb.set_border_width_all(1)
+	r_sb.set_corner_radius_all(10)
+	_radar_panel.add_theme_stylebox_override("panel", r_sb)
+	_radar_panel.position = Vector2(20.0, 70.0)
+	_radar_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar_panel.visible = false
+	$TopBar.add_child(_radar_panel)
+
+	var r_pad := MarginContainer.new()
+	r_pad.add_theme_constant_override("margin_left", 6)
+	r_pad.add_theme_constant_override("margin_top", 6)
+	r_pad.add_theme_constant_override("margin_right", 6)
+	r_pad.add_theme_constant_override("margin_bottom", 5)
+	r_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar_panel.add_child(r_pad)
+
+	var r_vbox := VBoxContainer.new()
+	r_vbox.add_theme_constant_override("separation", 3)
+	r_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r_pad.add_child(r_vbox)
+
+	_radar_canvas = RadarCanvas.new()
+	_radar_canvas.custom_minimum_size = Vector2(104.0, 104.0)
+	_radar_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r_vbox.add_child(_radar_canvas)
+
+	var r_info_row := HBoxContainer.new()
+	r_info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar_friend_lbl = Label.new()
+	_radar_friend_lbl.text = "Solo Radar"
+	_radar_friend_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_radar_friend_lbl.add_theme_font_size_override("font_size", 11)
+	_radar_friend_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94, 1.0))
+	_radar_monster_lbl = Label.new()
+	_radar_monster_lbl.text = "0M"
+	_radar_monster_lbl.add_theme_font_size_override("font_size", 11)
+	_radar_monster_lbl.add_theme_color_override("font_color", Color(0.98, 0.50, 0.50, 1.0))
+	r_info_row.add_child(_radar_friend_lbl)
+	r_info_row.add_child(_radar_monster_lbl)
+	r_vbox.add_child(r_info_row)
+
+	# Long-Range Blaster Shoot Button
+	_shoot_button = TouchActionButton.new()
+	_shoot_button.label_text = "TEMBAK"
+	_shoot_button.base_color = Color(0.56, 0.10, 0.10, 0.68)
+	_shoot_button.active_color = Color(0.92, 0.22, 0.14, 0.92)
+	_shoot_button.border_color = Color(0.99, 0.65, 0.45, 0.85)
+	_shoot_button.corner_radius = 44.0
+	_shoot_button.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_shoot_button.offset_left = -92.0
+	_shoot_button.offset_top = 20.0
+	_shoot_button.offset_right = 0.0
+	_shoot_button.offset_bottom = 112.0
+	_shoot_button.action_down.connect(func() -> void: shoot_changed.emit(true))
+	_shoot_button.action_up.connect(func() -> void: shoot_changed.emit(false))
+	$ControlsRoot/ActionButtons.add_child(_shoot_button)
+
+	# Spectating Friend Bottom Banner
+	_spectate_banner = PanelContainer.new()
+	var sp_sb := StyleBoxFlat.new()
+	sp_sb.bg_color = Color(0.03, 0.30, 0.22, 0.86)
+	sp_sb.border_color = Color(0.20, 0.83, 0.60, 0.70)
+	sp_sb.set_border_width_all(2)
+	sp_sb.set_corner_radius_all(14)
+	_spectate_banner.add_theme_stylebox_override("panel", sp_sb)
+	_spectate_banner.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_spectate_banner.offset_left = -220.0
+	_spectate_banner.offset_top = -78.0
+	_spectate_banner.offset_right = 220.0
+	_spectate_banner.offset_bottom = -26.0
+	_spectate_banner.visible = false
+	$ControlsRoot.add_child(_spectate_banner)
+
+	var sp_pad := MarginContainer.new()
+	sp_pad.add_theme_constant_override("margin_left", 18)
+	sp_pad.add_theme_constant_override("margin_top", 10)
+	sp_pad.add_theme_constant_override("margin_right", 18)
+	sp_pad.add_theme_constant_override("margin_bottom", 10)
+	_spectate_banner.add_child(sp_pad)
+
+	_spectate_label = Label.new()
+	_spectate_label.text = "Menonton Teman · Bertahan Hidup"
+	_spectate_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spectate_label.add_theme_font_size_override("font_size", 16)
+	_spectate_label.add_theme_color_override("font_color", Color(0.85, 1.0, 0.92, 1.0))
+	sp_pad.add_child(_spectate_label)
 
 	var vbox := $SettingsOverlay/Margin/VBox as VBoxContainer
 	_mute_toggle = CheckButton.new()
@@ -207,6 +384,7 @@ func _augment_gameplay_hud() -> void:
 	vbox.move_child(vol_row, 5)
 
 	var go_vbox := $GameOverOverlay/Margin/VBox as VBoxContainer
+	_game_over_title_label = $GameOverOverlay/Margin/VBox/Title as Label
 	_game_over_rank_label = Label.new()
 	_game_over_rank_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_game_over_rank_label.add_theme_font_size_override("font_size", 18)
@@ -215,8 +393,37 @@ func _augment_gameplay_hud() -> void:
 	go_vbox.add_child(_game_over_rank_label)
 	go_vbox.move_child(_game_over_rank_label, 1)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 10)
+	_spectate_btn = Button.new()
+	_spectate_btn.text = "Tonton Teman"
+	_spectate_btn.custom_minimum_size = Vector2(0, 50)
+	var sp_btn_sb := StyleBoxFlat.new()
+	sp_btn_sb.bg_color = Color(0.05, 0.56, 0.40, 1.0)
+	sp_btn_sb.set_corner_radius_all(10)
+	_spectate_btn.add_theme_stylebox_override("normal", sp_btn_sb)
+	_spectate_btn.visible = false
+	_spectate_btn.pressed.connect(func() -> void: spectate_requested.emit())
+	go_vbox.add_child(_spectate_btn)
+
+	_rematch_btn = Button.new()
+	_rematch_btn.text = "Main Lagi (Minta Persetujuan Teman)"
+	_rematch_btn.custom_minimum_size = Vector2(0, 50)
+	var rm_btn_sb := StyleBoxFlat.new()
+	rm_btn_sb.bg_color = Color(0.86, 0.15, 0.15, 1.0)
+	rm_btn_sb.set_corner_radius_all(10)
+	_rematch_btn.add_theme_stylebox_override("normal", rm_btn_sb)
+	_rematch_btn.visible = false
+	_rematch_btn.pressed.connect(func() -> void: rematch_requested.emit())
+	go_vbox.add_child(_rematch_btn)
+
+	_return_lobby_btn = Button.new()
+	_return_lobby_btn.text = "Kembali ke Lobby Bersama"
+	_return_lobby_btn.custom_minimum_size = Vector2(0, 46)
+	_return_lobby_btn.visible = false
+	_return_lobby_btn.pressed.connect(func() -> void: return_lobby_together_requested.emit())
+	go_vbox.add_child(_return_lobby_btn)
+
+	_game_over_btn_row = HBoxContainer.new()
+	_game_over_btn_row.add_theme_constant_override("separation", 10)
 	_game_over_lb_btn = Button.new()
 	_game_over_lb_btn.text = "Leaderboard"
 	_game_over_lb_btn.custom_minimum_size = Vector2(0, 46)
@@ -229,9 +436,9 @@ func _augment_gameplay_hud() -> void:
 	_game_over_home_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_game_over_home_btn.pressed.connect(func() -> void: back_to_lobby_requested.emit())
 
-	btn_row.add_child(_game_over_lb_btn)
-	btn_row.add_child(_game_over_home_btn)
-	go_vbox.add_child(btn_row)
+	_game_over_btn_row.add_child(_game_over_lb_btn)
+	_game_over_btn_row.add_child(_game_over_home_btn)
+	go_vbox.add_child(_game_over_btn_row)
 
 
 func _build_loading_overlay() -> void:
@@ -628,7 +835,7 @@ func _build_tab_main_right(col: VBoxContainer) -> void:
 	var mon_row := HBoxContainer.new()
 	mon_row.add_theme_constant_override("separation", 10)
 	var mon_lbl := Label.new()
-	mon_lbl.text = "Monster Awal Wave 1 (1-3)"
+	mon_lbl.text = "Monster Awal Wave 1 (1-12)"
 	mon_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mon_lbl.add_theme_font_size_override("font_size", 17)
 	var mon_minus := Button.new()
@@ -649,7 +856,7 @@ func _build_tab_main_right(col: VBoxContainer) -> void:
 		room_config_changed.emit(_npc_count, _initial_monsters)
 	)
 	mon_plus.pressed.connect(func() -> void:
-		_initial_monsters = mini(3, _initial_monsters + 1)
+		_initial_monsters = mini(12, _initial_monsters + 1)
 		_monster_val_label.text = str(_initial_monsters)
 		room_config_changed.emit(_npc_count, _initial_monsters)
 	)
@@ -661,7 +868,7 @@ func _build_tab_main_right(col: VBoxContainer) -> void:
 	col.add_child(mon_panel)
 
 	var rules_lbl := Label.new()
-	rules_lbl.text = "Aturan Wave: 10s persiapan -> 25s monster berburu -> 10s persiapan -> Wave berikutnya (+1 Monster). Untuk main berdua, buka tab Bluetooth Mabar lalu masuk Room."
+	rules_lbl.text = "Aturan Wave: 15s persiapan -> 2:00 monster berburu -> 15s istirahat -> Wave +1 Monster. Warga gugur tidak hidup lagi. Tembak monster ~2s hingga tumbang!"
 	rules_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rules_lbl.add_theme_font_size_override("font_size", 14)
 	rules_lbl.add_theme_color_override("font_color", Color(0.78, 0.83, 0.90, 1))
@@ -857,6 +1064,14 @@ func _build_tab_room_right(col: VBoxContainer) -> void:
 	_room_slot2_lbl.add_theme_font_size_override("font_size", 18)
 	s2_pad.add_child(_room_slot2_lbl)
 	col.add_child(slot2_panel)
+
+	_room_validation_lbl = Label.new()
+	_room_validation_lbl.text = ""
+	_room_validation_lbl.visible = false
+	_room_validation_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_room_validation_lbl.add_theme_font_size_override("font_size", 15)
+	_room_validation_lbl.add_theme_color_override("font_color", Color(0.98, 0.45, 0.45, 1))
+	col.add_child(_room_validation_lbl)
 
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1077,6 +1292,10 @@ func update_mabar_state(state: Dictionary) -> void:
 				pskin["label"],
 				"SIAP" if bool(peer.get("ready", false)) else "BELUM SIAP",
 			]
+	if _room_validation_lbl != null:
+		var err_txt := str(state.get("validation_error", ""))
+		_room_validation_lbl.text = err_txt
+		_room_validation_lbl.visible = not err_txt.is_empty()
 	if _room_ready_btn != null:
 		_room_ready_btn.disabled = not in_room
 		_room_ready_btn.text = "Batal Siap" if local_ready else "Tandai Siap"
@@ -1157,6 +1376,110 @@ func _build_leaderboard_overlay() -> void:
 	resume_button.add_theme_font_size_override("font_size", 18)
 
 
+func _build_rematch_and_countdown_overlays() -> void:
+	_rematch_overlay = ColorRect.new()
+	_rematch_overlay.theme = _ui_theme
+	_rematch_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rematch_overlay.color = Color(0.01, 0.02, 0.06, 0.80)
+	_rematch_overlay.visible = false
+	add_child(_rematch_overlay)
+
+	var rm_center := CenterContainer.new()
+	rm_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rematch_overlay.add_child(rm_center)
+
+	var rm_panel := PanelContainer.new()
+	rm_panel.custom_minimum_size = Vector2(460, 0)
+	rm_center.add_child(rm_panel)
+
+	var rm_pad := MarginContainer.new()
+	rm_pad.add_theme_constant_override("margin_left", 24)
+	rm_pad.add_theme_constant_override("margin_top", 22)
+	rm_pad.add_theme_constant_override("margin_right", 24)
+	rm_pad.add_theme_constant_override("margin_bottom", 22)
+	rm_panel.add_child(rm_pad)
+
+	var rm_vbox := VBoxContainer.new()
+	rm_vbox.add_theme_constant_override("separation", 14)
+	rm_pad.add_child(rm_vbox)
+
+	_rematch_title_lbl = Label.new()
+	_rematch_title_lbl.text = "Ajakan Main Lagi (Mabar)"
+	_rematch_title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rematch_title_lbl.add_theme_font_size_override("font_size", 22)
+	rm_vbox.add_child(_rematch_title_lbl)
+
+	_rematch_desc_lbl = Label.new()
+	_rematch_desc_lbl.text = ""
+	_rematch_desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_rematch_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rematch_desc_lbl.add_theme_font_size_override("font_size", 15)
+	rm_vbox.add_child(_rematch_desc_lbl)
+
+	_rematch_btn_row = HBoxContainer.new()
+	_rematch_btn_row.add_theme_constant_override("separation", 12)
+	var acc_btn := Button.new()
+	acc_btn.text = "Setuju"
+	acc_btn.custom_minimum_size = Vector2(0, 50)
+	acc_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var acc_sb := StyleBoxFlat.new()
+	acc_sb.bg_color = Color(0.05, 0.58, 0.40, 1.0)
+	acc_sb.set_corner_radius_all(10)
+	acc_btn.add_theme_stylebox_override("normal", acc_sb)
+	acc_btn.pressed.connect(func() -> void: rematch_responded.emit(true))
+
+	var dec_btn := Button.new()
+	dec_btn.text = "Tidak Setuju"
+	dec_btn.custom_minimum_size = Vector2(0, 50)
+	dec_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var dec_sb := StyleBoxFlat.new()
+	dec_sb.bg_color = Color(0.75, 0.14, 0.14, 1.0)
+	dec_sb.set_corner_radius_all(10)
+	dec_btn.add_theme_stylebox_override("normal", dec_sb)
+	dec_btn.pressed.connect(func() -> void: rematch_responded.emit(false))
+
+	_rematch_btn_row.add_child(acc_btn)
+	_rematch_btn_row.add_child(dec_btn)
+	rm_vbox.add_child(_rematch_btn_row)
+
+	_rematch_wait_cancel_btn = Button.new()
+	_rematch_wait_cancel_btn.text = "Batalkan & Kembali ke Lobby Bersama"
+	_rematch_wait_cancel_btn.custom_minimum_size = Vector2(0, 46)
+	_rematch_wait_cancel_btn.visible = false
+	_rematch_wait_cancel_btn.pressed.connect(func() -> void: return_lobby_together_requested.emit())
+	rm_vbox.add_child(_rematch_wait_cancel_btn)
+
+	# Large 3-Second Countdown Overlay
+	_countdown_overlay = ColorRect.new()
+	_countdown_overlay.theme = _ui_theme
+	_countdown_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_countdown_overlay.color = Color(0.01, 0.02, 0.06, 0.85)
+	_countdown_overlay.visible = false
+	add_child(_countdown_overlay)
+
+	var cd_center := CenterContainer.new()
+	cd_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_countdown_overlay.add_child(cd_center)
+
+	var cd_vbox := VBoxContainer.new()
+	cd_vbox.add_theme_constant_override("separation", 10)
+	cd_center.add_child(cd_vbox)
+
+	var cd_sub := Label.new()
+	cd_sub.text = "BERSIAPLAH! MEMULAI MABAR..."
+	cd_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cd_sub.add_theme_font_size_override("font_size", 18)
+	cd_sub.add_theme_color_override("font_color", Color(0.45, 0.95, 0.72, 1.0))
+	cd_vbox.add_child(cd_sub)
+
+	_countdown_num_lbl = Label.new()
+	_countdown_num_lbl.text = "3"
+	_countdown_num_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_countdown_num_lbl.add_theme_font_size_override("font_size", 108)
+	_countdown_num_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
+	cd_vbox.add_child(_countdown_num_lbl)
+
+
 func bind_player(player: PlayerController) -> void:
 	_player = player
 
@@ -1214,23 +1537,32 @@ func show_loading_screen() -> void:
 
 func show_lobby() -> void:
 	_is_playing = false
+	_is_spectating = false
 	_loading_overlay.visible = false
 	_lobby_overlay.visible = true
 	game_over_overlay.visible = false
 	settings_panel.visible = false
 	_leaderboard_overlay.visible = false
+	_rematch_overlay.visible = false
+	_countdown_overlay.visible = false
+	_spectate_banner.visible = false
 	set_gameplay_controls_visible(false)
 	refresh_leaderboard_entries(LeaderboardStore.load_entries())
 	_sync_preview_stage()
 
 
-func start_gameplay_hud() -> void:
+func start_gameplay_hud(is_mabar: bool = false) -> void:
 	_is_playing = true
+	_is_mabar_match = is_mabar
+	_is_spectating = false
 	_loading_overlay.visible = false
 	_lobby_overlay.visible = false
 	game_over_overlay.visible = false
 	settings_panel.visible = false
 	_leaderboard_overlay.visible = false
+	_rematch_overlay.visible = false
+	_countdown_overlay.visible = false
+	_spectate_banner.visible = false
 	set_gameplay_controls_visible(true)
 	fps_label.visible = _show_fps
 
@@ -1240,37 +1572,83 @@ func set_gameplay_controls_visible(vis: bool) -> void:
 	joystick.visible = vis
 	sprint_button.visible = vis
 	jump_button.visible = vis
+	if _shoot_button != null:
+		_shoot_button.visible = vis
 	crosshair.visible = vis
 	settings_button.visible = vis
-	_wave_status_label.visible = vis
-	_home_top_btn.visible = vis
+	_wave_status_label.visible = vis or _is_spectating
+	_home_top_btn.visible = vis and not _is_mabar_match
+	if _radar_panel != null:
+		_radar_panel.visible = vis or _is_spectating
 	fps_label.visible = vis and _show_fps
 	if not vis:
-		countdown_banner.visible = false
-		danger_banner.visible = false
+		if not _is_spectating:
+			countdown_banner.visible = false
+			danger_banner.visible = false
 		touch_look_area.reset_state()
 		joystick.reset_state()
 		sprint_button.reset_state()
 		jump_button.reset_state()
+		if _shoot_button != null:
+			_shoot_button.reset_state()
+		shoot_changed.emit(false)
+
+
+func enter_spectate_mode(peer_name: String) -> void:
+	_is_spectating = true
+	game_over_overlay.visible = false
+	_spectate_label.text = "Menonton Teman: %s · Bertahan Hidup" % peer_name
+	_spectate_banner.visible = true
+	set_gameplay_controls_visible(false)
+
+
+func update_radar(local_pos: Vector2, local_yaw: float, has_friend: bool, friend_pos: Vector2, friend_alive: bool, monsters: Array[Vector2]) -> void:
+	if _radar_canvas == null:
+		return
+	_radar_canvas.local_pos = local_pos
+	_radar_canvas.local_yaw = local_yaw
+	_radar_canvas.has_friend = has_friend
+	_radar_canvas.friend_pos = friend_pos
+	_radar_canvas.friend_alive = friend_alive
+	_radar_canvas.monsters = monsters
+	_radar_canvas.queue_redraw()
+	if has_friend:
+		if friend_alive:
+			var dist := roundi(local_pos.distance_to(friend_pos))
+			_radar_friend_lbl.text = "Teman: %dm" % dist
+			_radar_friend_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.72, 1.0))
+		else:
+			_radar_friend_lbl.text = "Teman: Gugur"
+			_radar_friend_lbl.add_theme_color_override("font_color", Color(0.98, 0.50, 0.50, 1.0))
+	else:
+		_radar_friend_lbl.text = "Solo Radar"
+		_radar_friend_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94, 1.0))
+	_radar_monster_lbl.text = "%dM" % monsters.size()
 
 
 func update_wave_hud(state: Dictionary) -> void:
-	if not _is_playing or game_over_overlay.visible:
+	if not _is_playing or (game_over_overlay.visible and not _is_spectating):
 		return
 	var wave := int(state.get("wave", 1))
-	var m_count := int(state.get("monster_count", 1))
+	var m_count := int(state.get("monster_count", 10))
+	var alive_mon := int(state.get("alive_monsters", m_count))
+	var alive_npc := int(state.get("alive_npcs", _npc_count))
+	var total_npc := int(state.get("total_npcs", _npc_count))
 	var elapsed := float(state.get("elapsed_survival_seconds", 0.0))
 	var phase := int(state.get("phase", 0))
 	var prep_rem := float(state.get("seconds_until_arrival", 0.0))
-	var hunt_rem := float(state.get("hunt_seconds_remaining", 25.0))
+	var hunt_rem := float(state.get("hunt_seconds_remaining", 120.0))
 	var danger := str(state.get("danger_text", ""))
 
-	_wave_status_label.text = "Wave %d · %.1fs" % [wave, elapsed]
+	_wave_status_label.text = "W%d · Warga %d/%d · Monster %d/%d · %.0fs" % [wave, alive_npc, total_npc, alive_mon, m_count, elapsed]
 
 	if phase == 2:
 		countdown_banner.visible = false
 		danger_banner.visible = true
-		danger_label.text = "DANGER! WAVE %d · %d MONSTER · %dd" % [wave, m_count, ceili(hunt_rem)]
+		var secs := maxi(0, ceili(hunt_rem))
+		var mins := secs / 60
+		var rem_s := secs % 60
+		danger_label.text = "DANGER! WAVE %d · %d/%d MONSTER · %d:%02d" % [wave, alive_mon, m_count, mins, rem_s]
 	elif not danger.is_empty():
 		countdown_banner.visible = false
 		danger_banner.visible = true
@@ -1278,15 +1656,72 @@ func update_wave_hud(state: Dictionary) -> void:
 	else:
 		danger_banner.visible = false
 		countdown_banner.visible = true
-		countdown_label.text = "Persiapan Wave %d: %d detik · %d Monster" % [wave, ceili(prep_rem), m_count]
+		countdown_label.text = "Istirahat Wave %d: %ds · %d Monster · Warga %d" % [wave, ceili(prep_rem), m_count, alive_npc]
 
 
-func show_game_over(rank: int, wave_reached: int, survival_seconds: float, entries: Array[Dictionary]) -> void:
+func show_game_over(rank: int, wave_reached: int, survival_seconds: float, entries: Array[Dictionary], is_mabar: bool = false, peer_name: String = "Teman", peer_dead: bool = true) -> void:
+	_is_mabar_match = is_mabar
+	_is_spectating = false
+	_spectate_banner.visible = false
 	game_over_overlay.visible = true
 	_game_over_rank_label.text = "Peringkat #%d" % rank
-	game_over_desc.text = "Wave %d · Bertahan %.1f detik sebelum tercampak keluar kota." % [wave_reached, survival_seconds]
 	set_gameplay_controls_visible(false)
 	refresh_leaderboard_entries(entries)
+
+	if is_mabar and not peer_dead:
+		_game_over_title_label.text = "Kamu Tertangkap Monster!"
+		game_over_desc.text = "%s masih bertahan hidup di kota! Tonton temanmu berjuang sampai wave berakhir." % peer_name
+		_spectate_btn.visible = true
+		respawn_button.visible = false
+		_rematch_btn.visible = false
+		_return_lobby_btn.visible = false
+		_game_over_btn_row.visible = false
+	elif is_mabar and peer_dead:
+		_game_over_title_label.text = "Kedua Pemain Gugur!"
+		game_over_desc.text = "Wave %d · %.1fs. Ajak %s Main Lagi bersama atau kembali ke Lobby." % [wave_reached, survival_seconds, peer_name]
+		_spectate_btn.visible = false
+		respawn_button.visible = false
+		_rematch_btn.visible = true
+		_return_lobby_btn.visible = true
+		_game_over_btn_row.visible = false
+	else:
+		_game_over_title_label.text = "Tercampak Keluar Kota!"
+		game_over_desc.text = "Wave %d · Bertahan %.1f detik sebelum tercampak keluar kota." % [wave_reached, survival_seconds]
+		_spectate_btn.visible = false
+		respawn_button.visible = true
+		_rematch_btn.visible = false
+		_return_lobby_btn.visible = false
+		_game_over_btn_row.visible = true
+
+
+func show_rematch_waiting(peer_name: String) -> void:
+	_rematch_overlay.visible = true
+	_countdown_overlay.visible = false
+	_rematch_title_lbl.text = "Menunggu Persetujuan"
+	_rematch_desc_lbl.text = "Mengirim ajakan Main Lagi ke %s... Menunggu jawaban." % peer_name
+	_rematch_btn_row.visible = false
+	_rematch_wait_cancel_btn.visible = true
+
+
+func show_rematch_prompt(from_name: String) -> void:
+	_rematch_overlay.visible = true
+	_countdown_overlay.visible = false
+	_rematch_title_lbl.text = "Ajakan Main Lagi (Mabar)"
+	_rematch_desc_lbl.text = "%s mengajak Main Lagi!\nSetuju untuk langsung memulai countdown?" % from_name
+	_rematch_btn_row.visible = true
+	_rematch_wait_cancel_btn.visible = false
+
+
+func show_rematch_countdown(sec: int) -> void:
+	_rematch_overlay.visible = false
+	game_over_overlay.visible = false
+	_countdown_overlay.visible = true
+	_countdown_num_lbl.text = str(maxi(1, sec))
+
+
+func hide_rematch_ui() -> void:
+	_rematch_overlay.visible = false
+	_countdown_overlay.visible = false
 
 
 func show_leaderboard(vis: bool) -> void:
